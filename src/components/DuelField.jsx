@@ -5,14 +5,11 @@ import CardPreview from './CardPreview';
 import ToastContainer from './ToastContainer';
 
 const DuelField = ({ playerDeck, onExit }) => {
-  // QUẢN LÝ STATE TOAST
   const [toasts, setToasts] = useState([]);
-  // Dùng Ref để lưu lịch sử thông báo gần nhất, tránh bị lặp do StrictMode
   const lastToastRef = useRef({ message: '', time: 0 });
 
   const addToast = (message, type = 'info') => {
     const now = Date.now();
-    // CHẶN DOUBLE TOAST: Nếu thông báo trùng nội dung và xuất hiện cách nhau chưa tới 400ms thì bỏ qua
     if (lastToastRef.current.message === message && (now - lastToastRef.current.time) < 400) {
       return;
     }
@@ -40,7 +37,6 @@ const DuelField = ({ playerDeck, onExit }) => {
 
     playerMonsterZone: Array(5).fill(null),
     opponentMonsterZone: Array(5).fill(null),
-
     playerSpellTrapZone: Array(5).fill(null),
     opponentSpellTrapZone: Array(5).fill(null),
     
@@ -51,29 +47,62 @@ const DuelField = ({ playerDeck, onExit }) => {
     hasSummonedMonster: false,
     hasSetSpell: false,
     hasSetTrap: false,
-    isGameOver: false 
+    isGameOver: false,
+
+    // TÍNH NĂNG 4: State phục vụ cho giai đoạn tung đồng xu đầu trận
+    isCoinFlipping: true, 
+    coinResult: null, // 'TA' hoặc 'ĐỊCH'
+    whoGoesFirst: null // 'TA' hoặc 'ĐỊCH'
   });
 
   const [hoveredCard, setHoveredCard] = useState(null);
   const [selectedMyMonster, setSelectedMyMonster] = useState(null);
 
-  // VÒNG LẶP LƯỢT CHƠI
+  // TÍNH NĂNG 4: LOGIC TUNG ĐỒNG XU ĐẦU TRẬN
   useEffect(() => {
-    if (gameState.isGameOver) return;
+    if (!gameState.isCoinFlipping) return;
+
+    addToast("🪙 Đang tung đồng xu quyết định quyền đi trước...", "info");
+    
+    setTimeout(() => {
+      const coin = Math.random() < 0.5 ? 'TA' : 'ĐỊCH';
+      const goesFirst = Math.random() < 0.5 ? 'TA' : 'ĐỊCH';
+      
+      setGameState(prev => ({
+        ...prev,
+        coinResult: coin,
+        whoGoesFirst: goesFirst,
+        isYourTurn: goesFirst === 'TA'
+      }));
+
+      if (goesFirst === 'TA') {
+        addToast(`🎉 Bạn được đi TRƯỚC (Lượt 1)! Bạn chỉ được gọi bài, KHÔNG ĐƯỢC TẤN CÔNG!`, "success");
+      } else {
+        addToast(`🤖 AI giành quyền đi TRƯỚC (Lượt 1)! Vui lòng đợi AI thực hiện chiến thuật.`, "error");
+      }
+
+      // Kết thúc màn hình chờ tung đồng xu sau 2.5s để người chơi kịp nhìn kết quả
+      setTimeout(() => {
+        setGameState(prev => ({ ...prev, isCoinFlipping: false }));
+      }, 2500);
+
+    }, 2000);
+  }, []);
+
+  // VÒNG LẶP LƯỢT CHƠI CHI TIẾT (Chỉ chạy khi đã tung xong đồng xu)
+  useEffect(() => {
+    if (gameState.isCoinFlipping || gameState.isGameOver) return;
 
     if (gameState.isYourTurn) {
-      if (gameState.turnCount === 1) {
-        addToast("TRẬN ĐẤU BẮT ĐẦU! Lượt 1: Bạn chỉ được triệu hồi bài, KHÔNG ĐƯỢC TẤN CÔNG!", "success");
-      } else {
-        addToast(`LƯỢT SỐ ${gameState.turnCount}: Bắt đầu Draw Phase!`, "info");
+      if (gameState.turnCount > 1 || gameState.whoGoesFirst === 'TA') {
+        addToast(`LƯỢT SỐ ${gameState.turnCount} (BẠN): Bắt đầu Draw Phase!`, "info");
         autoDrawCard();
       }
     } else {
       handleOpponentTurn();
     }
-  }, [gameState.isYourTurn, gameState.turnCount]); // Thêm turnCount vào dependency để kích hoạt chuẩn xác
+  }, [gameState.isYourTurn, gameState.isCoinFlipping]);
 
-  // HÀM RÚT BÀI TỰ ĐỘNG
   const autoDrawCard = () => {
     setGameState(prev => {
       if (prev.playerDeck.length === 0) {
@@ -91,22 +120,17 @@ const DuelField = ({ playerDeck, onExit }) => {
     });
   };
 
-  // GIỚI HẠN TRIỆU HỒI
   const handlePlayCardFromHand = (handIdx) => {
-    if (gameState.isGameOver) return;
+    if (gameState.isGameOver || gameState.isCoinFlipping) return;
     if (!gameState.isYourTurn) return addToast("Không phải lượt của bạn!", "error");
     if (gameState.currentPhase !== 'MAIN_PHASE') return addToast("Chỉ có thể chơi bài trong MAIN PHASE!", "error");
 
     const card = gameState.playerHand[handIdx];
     const cardType = card.type.toLowerCase();
-
-    // Cập nhật thông tin ô bên trái ngay khi click chơi bài
     setHoveredCard(card);
 
     if (cardType.includes("monster")) {
-      if (gameState.hasSummonedMonster) {
-        return addToast("Mỗi lượt bạn chỉ được triệu hồi tối đa 1 Quái vật!", "error");
-      }
+      if (gameState.hasSummonedMonster) return addToast("Mỗi lượt chỉ được triệu hồi tối đa 1 Quái vật!", "error");
       
       const zoneIdx = gameState.playerMonsterZone.findIndex(z => z === null);
       if (zoneIdx === -1) return addToast("Sân quái vật đã đầy!", "error");
@@ -117,56 +141,33 @@ const DuelField = ({ playerDeck, onExit }) => {
       const newHand = [...gameState.playerHand];
       newHand.splice(handIdx, 1);
 
-      setGameState(prev => ({ 
-        ...prev, 
-        playerMonsterZone: newZone, 
-        playerHand: newHand,
-        hasSummonedMonster: true 
-      }));
+      setGameState(prev => ({ ...prev, playerMonsterZone: newZone, playerHand: newHand, hasSummonedMonster: true }));
       addToast(`Triệu hồi thành công: ${card.name}!`, "success");
     } 
     else if (cardType.includes("spell")) {
-      if (gameState.hasSetSpell) {
-        return addToast("Mỗi lượt bạn chỉ được úp/chơi tối đa 1 lá bài Phép!", "error");
-      }
-
+      if (gameState.hasSetSpell) return addToast("Mỗi lượt chỉ được úp/chơi tối đa 1 lá bài Phép!", "error");
       const zoneIdx = gameState.playerSpellTrapZone.findIndex(z => z === null);
       if (zoneIdx === -1) return addToast("Sân Phép/Bẫy đã đầy!", "error");
 
       const newSpellZone = [...gameState.playerSpellTrapZone];
       newSpellZone[zoneIdx] = { cardData: card, isFaceUp: false, isTrap: false };
-
       const newHand = [...gameState.playerHand];
       newHand.splice(handIdx, 1);
 
-      setGameState(prev => ({ 
-        ...prev, 
-        playerSpellTrapZone: newSpellZone, 
-        playerHand: newHand,
-        hasSetSpell: true 
-      }));
+      setGameState(prev => ({ ...prev, playerSpellTrapZone: newSpellZone, playerHand: newHand, hasSetSpell: true }));
       addToast(`Úp thành công lá bài Phép xuống hàng dưới!`, "success");
     }
     else if (cardType.includes("trap")) {
-      if (gameState.hasSetTrap) {
-        return addToast("Mỗi lượt bạn chỉ được úp tối đa 1 lá bài Bẫy!", "error");
-      }
-
+      if (gameState.hasSetTrap) return addToast("Mỗi lượt chỉ được úp tối đa 1 lá bài Bẫy!", "error");
       const zoneIdx = gameState.playerSpellTrapZone.findIndex(z => z === null);
       if (zoneIdx === -1) return addToast("Sân Phép/Bẫy đã đầy!", "error");
 
       const newSpellZone = [...gameState.playerSpellTrapZone];
       newSpellZone[zoneIdx] = { cardData: card, isFaceUp: false, isTrap: true };
-
       const newHand = [...gameState.playerHand];
       newHand.splice(handIdx, 1);
 
-      setGameState(prev => ({ 
-        ...prev, 
-        playerSpellTrapZone: newSpellZone, 
-        playerHand: newHand,
-        hasSetTrap: true 
-      }));
+      setGameState(prev => ({ ...prev, playerSpellTrapZone: newSpellZone, playerHand: newHand, hasSetTrap: true }));
       addToast(`Úp thành công lá bài Bẫy xuống hàng dưới!`, "success");
     }
   };
@@ -176,7 +177,7 @@ const DuelField = ({ playerDeck, onExit }) => {
     const zoneCard = gameState.playerSpellTrapZone[zoneIdx];
     if (!zoneCard || zoneCard.isFaceUp) return;
 
-    setHoveredCard(zoneCard.cardData); // Hiện thông tin lên ô bên trái khi lật bài
+    setHoveredCard(zoneCard.cardData);
 
     setGameState(prev => {
       const nextSpellZone = [...prev.playerSpellTrapZone];
@@ -200,14 +201,13 @@ const DuelField = ({ playerDeck, onExit }) => {
   const executeAttack = (oppZoneIdx) => {
     if (gameState.isGameOver) return;
 
+    // RULE: Lượt đầu tiên của toàn bộ trận đấu (Turn 1) không bên nào được đấm nhau
     if (gameState.turnCount === 1) {
       setSelectedMyMonster(null);
       return addToast("Luật chơi: Lượt đầu tiên của trận đấu không được phép tấn công!", "error");
     }
 
-    if (gameState.currentPhase !== 'BATTLE_PHASE') {
-      return addToast("Hãy bấm nút 'VÀO BATTLE PHASE' trước khi ra lệnh tấn công!", "error");
-    }
+    if (gameState.currentPhase !== 'BATTLE_PHASE') return addToast("Hãy vào BATTLE PHASE trước!", "error");
     if (selectedMyMonster === null) return;
 
     const attacker = gameState.playerMonsterZone[selectedMyMonster];
@@ -253,7 +253,7 @@ const DuelField = ({ playerDeck, onExit }) => {
   };
 
   const handleEndTurn = () => {
-    if (gameState.isGameOver) return;
+    if (gameState.isGameOver || gameState.isCoinFlipping) return;
     setGameState(prev => {
       const refreshedMyZone = prev.playerMonsterZone.map(zone => 
         zone ? { ...zone, hasAttacked: false } : null
@@ -267,9 +267,10 @@ const DuelField = ({ playerDeck, onExit }) => {
     });
   };
 
+  // TÍNH NĂNG 3: BỘ NÃO AI THÔNG MINH HƠN (AI COMBAT LOGIC)
   const handleOpponentTurn = () => {
     if (gameState.isGameOver) return;
-    addToast("🤖 Lượt của Đối thủ (AI)! Đang phân tích chiến thuật...", "info");
+    addToast("🤖 Lượt của Đối thủ (AI)! Đang phân tích dữ liệu sân đấu...", "info");
 
     let currentHand = [...gameState.opponentHand];
     let currentDeck = [...gameState.opponentDeck];
@@ -285,15 +286,24 @@ const DuelField = ({ playerDeck, onExit }) => {
       const emptyZoneIdx = currentOppMonsterZone.findIndex(z => z === null);
 
       if (monstersInHand.length > 0 && emptyZoneIdx !== -1) {
+        // AI Tư Duy: Tìm con có ATK cao nhất
         monstersInHand.sort((a, b) => (b.atk || 0) - (a.atk || 0));
         const bestMonster = monstersInHand[0];
 
-        currentOppMonsterZone[emptyZoneIdx] = { cardData: bestMonster, position: 'ATTACK', hasAttacked: false };
+        // LOGIC AI THÔNG MINH: Quyết định Công hay Thủ dựa trên chỉ số quân bài
+        let chosenPosition = 'ATTACK';
+        // Nếu ATK quá thấp (< 1200) và DEF tốt hơn hẳn ATK, AI sẽ khôn ngoan chuyển sang thủ thế hộ thân
+        if ((bestMonster.atk || 0) < 1200 && (bestMonster.def || 0) > (bestMonster.atk || 0)) {
+          chosenPosition = 'DEFENSE';
+          addToast(`🤖 AI gọi ${bestMonster.name} ra sân ở thế PHÒNG THỦ để bảo vệ điểm gốc!`, "info");
+        } else {
+          addToast(`🤖 AI triệu hồi quái vật: ${bestMonster.name} (ATK: ${bestMonster.atk}) thế TIẾN CÔNG!`, "error");
+        }
+
+        currentOppMonsterZone[emptyZoneIdx] = { cardData: bestMonster, position: chosenPosition, hasAttacked: false };
         
         const cardIdxInHand = currentHand.findIndex(c => c.id === bestMonster.id);
         if (cardIdxInHand !== -1) currentHand.splice(cardIdxInHand, 1);
-
-        addToast(`🤖 AI triệu hồi quái vật: ${bestMonster.name} (ATK: ${bestMonster.atk})!`, "error");
       }
 
       setGameState(prev => ({
@@ -303,9 +313,10 @@ const DuelField = ({ playerDeck, onExit }) => {
         opponentMonsterZone: currentOppMonsterZone
       }));
 
+      // TIẾN VÀO BATTLE PHASE CỦA AI
       setTimeout(() => {
         if (gameState.turnCount === 1) {
-          addToast("🤖 Lượt 1: AI cũng không được tấn công. Kết thúc lượt!", "info");
+          addToast("🤖 Lượt 1: AI tuân thủ luật cấm công đầu trận. Kết thúc lượt!", "info");
           finishAITurn();
         } else {
           executeAIBattlePhase(currentOppMonsterZone);
@@ -315,8 +326,11 @@ const DuelField = ({ playerDeck, onExit }) => {
     }, 1500);
   };
 
+  // AI CHIẾN ĐẤU THÔNG MINH
   const executeAIBattlePhase = (aiMonsterZone) => {
     if (gameState.isGameOver) return;
+    
+    // AI thông minh: Chỉ những con ở thế ATTACK (Tấn Công) mới có thể đi đấm quái ta
     const attackingMonsters = aiMonsterZone.filter(zone => zone !== null && zone.position === 'ATTACK');
     
     if (attackingMonsters.length === 0) {
@@ -332,43 +346,50 @@ const DuelField = ({ playerDeck, onExit }) => {
       attackingMonsters.forEach(aiMonster => {
         const playerMonstersIdx = nextMyMonsterZone.map((z, idx) => z !== null ? idx : null).filter(v => v !== null);
 
+        // Trường hợp 1: Sân ta trống rỗng -> AI vung kiếm đấm thẳng mặt không do dự
         if (playerMonstersIdx.length === 0) {
           const dmg = aiMonster.cardData.atk || 0;
           nextMyPlayerLP = Math.max(0, nextMyPlayerLP - dmg);
-          addToast(`💥 Đòn đánh hiểm! ${aiMonster.cardData.name} của AI tấn công trực tiếp, gây ${dmg} sát thương!`, "error");
+          addToast(`💥 Nguy hiểm! ${aiMonster.cardData.name} của AI tấn công trực tiếp, gây ${dmg} sát thương!`, "error");
         } 
+        // Trường hợp 2: Sân ta có quái vật -> AI phân tích chiến thuật thông minh
         else {
-          let targetIdx = playerMonstersIdx[0];
-          let minAtk = nextMyMonsterZone[targetIdx].cardData.atk || 0;
+          let targetIdx = null;
+          let maxAdvantage = -99999; // Biến tính toán khoảng cách sát thương có lợi nhất cho AI
 
+          // AI quét toàn bộ quái vật trên sân người chơi để chọn mục tiêu tối ưu nhất thay vì chọn bừa
           playerMonstersIdx.forEach(idx => {
-            const currentAtk = nextMyMonsterZone[idx].cardData.atk || 0;
-            if (currentAtk < minAtk) {
-              minAtk = currentAtk;
+            const myMonster = nextMyMonsterZone[idx];
+            const myPower = myMonster.position === 'ATTACK' ? (myMonster.cardData.atk || 0) : (myMonster.cardData.def || 0);
+            const advantage = (aiMonster.cardData.atk || 0) - myPower;
+
+            // AI sẽ ưu tiên chọn mục tiêu nào nó có thể đấm thắng (advantage > maxAdvantage)
+            if (advantage > maxAdvantage) {
+              maxAdvantage = advantage;
               targetIdx = idx;
             }
           });
 
-          const aiAtkPower = aiMonster.cardData.atk || 0;
-          const playerDefPower = nextMyMonsterZone[targetIdx].position === 'ATTACK' 
-            ? (nextMyMonsterZone[targetIdx].cardData.atk || 0)
-            : (nextMyMonsterZone[targetIdx].cardData.def || 0);
-
-          const diff = aiAtkPower - playerDefPower;
-
-          if (diff > 0) {
-            addToast(`⚔️ AI dùng ${aiMonster.cardData.name} tiêu diệt thành công ${nextMyMonsterZone[targetIdx].cardData.name}!`, "error");
-            if (nextMyMonsterZone[targetIdx].position === 'ATTACK') {
-              nextMyPlayerLP = Math.max(0, nextMyPlayerLP - diff);
+          // Nếu phát hiện ra mục tiêu có thể thắng, AI mới ra lệnh húc!
+          if (targetIdx !== null && maxAdvantage >= 0) {
+            const targetMonster = nextMyMonsterZone[targetIdx];
+            
+            if (maxAdvantage > 0) {
+              addToast(`⚔️ AI tung đòn! ${aiMonster.cardData.name} hủy diệt quân bài ${targetMonster.cardData.name} của bạn!`, "error");
+              if (targetMonster.position === 'ATTACK') {
+                nextMyPlayerLP = Math.max(0, nextMyPlayerLP - maxAdvantage);
+              }
+              nextMyMonsterZone[targetIdx] = null; // Bài ta ra đi
+            } else if (maxAdvantage === 0 && targetMonster.position === 'ATTACK') {
+              // Hai con thế công bằng điểm nhau: Quyết tử cùng chết
+              addToast(`⚔️ Trận đấu nảy lửa! Hai quái vật cùng mức ATK lao vào nhau nổ tung!`, "info");
+              nextMyMonsterZone[targetIdx] = null;
+              const aiIdx = nextOppMonsterZone.findIndex(z => z && z.cardData.id === aiMonster.cardData.id);
+              if (aiIdx !== -1) nextOppMonsterZone[aiIdx] = null;
             }
-            nextMyMonsterZone[targetIdx] = null;
-          } else if (diff === 0 && nextMyMonsterZone[targetIdx].position === 'ATTACK') {
-            addToast(`⚔️ Hai quái vật cùng lao vào nhau quyết tử!`, "info");
-            nextMyMonsterZone[targetIdx] = null;
-            const aiIdx = nextOppMonsterZone.findIndex(z => z && z.cardData.id === aiMonster.cardData.id);
-            if (aiIdx !== -1) nextOppMonsterZone[aiIdx] = null;
           } else {
-            addToast(`🛡️ Sức phòng thủ quá mạnh! Đòn tấn công của AI bị bật ngược lại.`, "success");
+            // AI thông minh nhận ra quái của người chơi quá khỏe húc vào chỉ tự sát -> AI bỏ qua không tấn công nữa!
+            addToast(`🤖 AI nhận thấy quái vật của bạn quá mạnh, quyết định giữ thế trận không công liều lĩnh.`, "info");
           }
         }
       });
@@ -407,7 +428,7 @@ const DuelField = ({ playerDeck, onExit }) => {
 
   const togglePosition = (zoneIdx, e) => {
     e.stopPropagation(); 
-    if (gameState.isGameOver) return;
+    if (gameState.isGameOver || gameState.isCoinFlipping) return;
     if (!gameState.isYourTurn || gameState.currentPhase !== 'MAIN_PHASE') return;
     
     setGameState(prev => {
@@ -416,11 +437,7 @@ const DuelField = ({ playerDeck, onExit }) => {
         const currentPosition = nextZone[zoneIdx].position;
         const newPosition = currentPosition === 'ATTACK' ? 'DEFENSE' : 'ATTACK';
         
-        nextZone[zoneIdx] = {
-          ...nextZone[zoneIdx],
-          position: newPosition
-        };
-        
+        nextZone[zoneIdx] = { ...nextZone[zoneIdx], position: newPosition };
         addToast(`Chuyển quái vật sang thế ${newPosition === 'ATTACK' ? 'CÔNG (Dọc)' : 'THỦ (Ngang)'}!`, "info");
       }
       return { ...prev, playerMonsterZone: nextZone };
@@ -434,9 +451,28 @@ const DuelField = ({ playerDeck, onExit }) => {
   };
 
   return (
-    <div style={{ display: 'flex', background: '#141414', color: '#fff', height: '100vh', padding: '15px', boxSizing: 'border-box', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', background: '#141414', color: '#fff', height: '100vh', padding: '15px', boxSizing: 'border-box', overflow: 'hidden', position: 'relative' }}>
       
       <ToastContainer toasts={toasts} onRemove={removeToast} />
+
+      {/* GIAO DIỆN TUNG ĐỒNG XU ĐẦU TRẬN (TÍNH NĂNG 4) */}
+      {gameState.isCoinFlipping && (
+        <div style={{ position: 'absolute', top: 0, left: 0, width: '100vw', height: '100vh', background: 'rgba(0,0,0,0.92)', zIndex: 99999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '20px' }}>
+          <div style={{ width: '120px', height: '120px', borderRadius: '50%', background: '#ffcc00', border: '6px double #fff', boxShadow: '0 0 25px #ffcc00', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '32px', fontWeight: 'bold', color: '#111', animation: 'spin 0.6s linear infinite' }}>
+            {gameState.coinResult ? "☯" : "🪙"}
+          </div>
+          <h2 style={{ letterSpacing: '2px', color: '#fff', margin: 0 }}>QUYẾT ĐỊNH LƯỢT ĐI ĐẦU</h2>
+          {gameState.whoGoesFirst && (
+            <div style={{ fontSize: '20px', color: gameState.whoGoesFirst === 'TA' ? '#00e676' : '#ff4d4d', fontWeight: 'bold', padding: '8px 24px', background: '#222', borderRadius: '3px', border: '1px solid #444' }}>
+              {gameState.whoGoesFirst === 'TA' ? "BẠN ĐI TRƯỚC" : "ĐỐI THỦ ĐI TRƯỚC"}
+            </div>
+          )}
+          <style>{`
+            @keyframes spin { 0% { transform: rotateY(0deg); } 100% { transform: rotateY(360deg); } }
+          `}</style>
+        </div>
+      )}
+
       <CardPreview card={hoveredCard} />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '0 20px' }}>
@@ -482,7 +518,7 @@ const DuelField = ({ playerDeck, onExit }) => {
             {gameState.opponentMonsterZone.map((zone, i) => (
               <div key={i} 
                 onClick={() => {
-                  if(zone) setHoveredCard(zone.cardData); // FIX: Click vào quái địch cũng hiện thông tin bên trái
+                  if(zone) setHoveredCard(zone.cardData);
                   if(selectedMyMonster !== null) executeAttack(i);
                 }} 
                 onMouseEnter={() => zone && setHoveredCard(zone.cardData)}
@@ -505,7 +541,7 @@ const DuelField = ({ playerDeck, onExit }) => {
             {gameState.playerMonsterZone.map((zone, i) => (
               <div key={i} 
                 onClick={() => {
-                  if (zone) setHoveredCard(zone.cardData); // FIX: Click vào quái ta hiện thông tin bên trái
+                  if (zone) setHoveredCard(zone.cardData);
                   if (gameState.currentPhase === 'BATTLE_PHASE' && zone && !zone.hasAttacked && !gameState.isGameOver) {
                     setSelectedMyMonster(i);
                   }
@@ -532,7 +568,7 @@ const DuelField = ({ playerDeck, onExit }) => {
               <div key={i} 
                 onClick={() => {
                   if (zone) {
-                    setHoveredCard(zone.cardData); // FIX: Click vào phép/bẫy của ta hiện thông tin bên trái
+                    setHoveredCard(zone.cardData);
                     flipSpellTrap(i);
                   }
                 }}
@@ -562,7 +598,7 @@ const DuelField = ({ playerDeck, onExit }) => {
               <div key={idx} 
                 onMouseEnter={() => setHoveredCard(card)} 
                 onClick={() => {
-                  setHoveredCard(card); // FIX: Click vào bài trên tay cập nhật luôn ô xem trước bên trái
+                  setHoveredCard(card);
                   handlePlayCardFromHand(idx);
                 }}
                 style={{ width: '60px', height: '85px', cursor: 'pointer' }}>
